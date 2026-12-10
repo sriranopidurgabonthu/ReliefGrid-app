@@ -1,0 +1,63 @@
+{
+  "suppliers": [
+    {"id":"SUP-01","name":"Riverbank Relief Depot","kind":"Warehouse","lat":16.536,"lng":80.628,"open":"06:00–22:00","stock":{"Water":840,"Food":520,"Medicine":96,"Blankets":280,"Fuel":640}},
+    {"id":"SUP-02","name":"Central Medical Store","kind":"Medical","lat":16.508,"lng":80.652,"open":"24 hours","stock":{"Water":160,"Food":90,"Medicine":420,"Blankets":40,"Fuel":180}},
+    {"id":"SUP-03","name":"Krishna Foods Cooperative","kind":"Food bank","lat":16.552,"lng":80.672,"open":"07:00–20:00","stock":{"Water":420,"Food":760,"Medicine":35,"Blankets":180,"Fuel":320}},
+    {"id":"SUP-04","name":"Northbank Municipal Store","kind":"Municipal","lat":16.579,"lng":80.641,"open":"06:00–21:00","stock":{"Water":620,"Food":350,"Medicine":80,"Blankets":420,"Fuel":450}},
+    {"id":"SUP-05","name":"Harbor Cold Chain","kind":"Warehouse","lat":16.486,"lng":80.627,"open":"08:00–18:00","stock":{"Water":270,"Food":180,"Medicine":240,"Blankets":60,"Fuel":120}},
+    {"id":"SUP-06","name":"East Field Supply Hub","kind":"Warehouse","lat":16.545,"lng":80.711,"open":"06:00–22:00","stock":{"Water":780,"Food":410,"Medicine":64,"Blankets":220,"Fuel":540}},
+    {"id":"SUP-07","name":"South Crossing Depot","kind":"Municipal","lat":16.463,"lng":80.664,"open":"07:00–21:00","stock":{"Water":340,"Food":290,"Medicine":130,"Blankets":310,"Fuel":260}},
+    {"id":"SUP-08","name":"Westside Community Store","kind":"Community","lat":16.527,"lng":80.584,"open":"06:00–20:00","stock":{"Water":210,"Food":480,"Medicine":58,"Blankets":390,"Fuel":170}}
+  ],
+  "camps": [
+    {"id":"CAMP-01","name":"Lakshmi Nagar Camp","lat":16.515,"lng":80.674,"population":840,"children":176,"elderly":102,"patients":34,"needs":{"Water":180,"Food":110,"Medicine":28},"status":"Urgent"},
+    {"id":"CAMP-02","name":"Old Ghat Relief Centre","lat":16.488,"lng":80.661,"population":620,"children":134,"elderly":88,"patients":42,"needs":{"Water":140,"Food":90,"Medicine":35},"status":"Critical"},
+    {"id":"CAMP-03","name":"Market Road School","lat":16.548,"lng":80.619,"population":510,"children":98,"elderly":61,"patients":18,"needs":{"Water":120,"Food":75,"Blankets":40},"status":"Active"},
+    {"id":"CAMP-04","name":"East Canal Camp","lat":16.562,"lng":80.704,"population":720,"children":156,"elderly":93,"patients":26,"needs":{"Water":160,"Food":100,"Medicine":18},"status":"Urgent"},
+    {"id":"CAMP-05","name":"Temple Hill Shelter","lat":16.578,"lng":80.597,"population":390,"children":72,"elderly":54,"patients":12,"needs":{"Water":90,"Food":65,"Blankets":32},"status":"Stable"},
+    {"id":"CAMP-06","name":"South Ferry Camp","lat":16.463,"lng":80.634,"population":680,"children":148,"elderly":79,"patients":31,"needs":{"Water":150,"Food":95,"Medicine":24},"status":"Urgent"},
+    {"id":"CAMP-07","name":"University Grounds","lat":16.535,"lng":80.689,"population":440,"children":86,"elderly":44,"patients":15,"needs":{"Water":100,"Food":60,"Blankets":25},"status":"Active"},
+    {"id":"CAMP-08","name":"West Bund School","lat":16.507,"lng":80.586,"population":560,"children":119,"elderly":81,"patients":22,"needs":{"Water":130,"Food":85,"Medicine":16},"status":"Active"}
+  ],
+  "vehicles": [
+    {"id":"V-01","name":"Truck 01","type":"Truck","driver":"R. Kumar","capacity":1800,"fuel":82,"lat":16.531,"lng":80.616,"status":"En route","camp_id":"CAMP-01","progress":28},
+    {"id":"V-02","name":"Van 02","type":"Van","driver":"S. Rao","capacity":850,"fuel":66,"lat":16.503,"lng":80.638,"status":"En route","camp_id":"CAMP-02","progress":41},
+    {"id":"V-03","name":"Truck 03","type":"Truck","driver":"A. Naidu","capacity":2100,"fuel":74,"lat":16.561,"lng":80.658,"status":"En route","camp_id":"CAMP-04","progress":18},
+    {"id":"V-04","name":"4×4 04","type":"4×4","driver":"M. Devi","capacity":700,"fuel":91,"lat":16.523,"lng":80.667,"status":"Available","camp_id":null,"progress":0},
+    {"id":"V-05","name":"Van 05","type":"Van","driver":"P. Reddy","capacity":900,"fuel":58,"lat":16.482,"lng":80.648,"status":"En route","camp_id":"CAMP-06","progress":63},
+    {"id":"V-06","name":"Truck 06","type":"Truck","driver":"K. Das","capacity":2400,"fuel":88,"lat":16.556,"lng":80.632,"status":"Available","camp_id":null,"progress":0},
+    {"id":"V-07","name":"Boat 07","type":"Boat","driver":"J. Babu","capacity":600,"fuel":72,"lat":16.498,"lng":80.687,"status":"Standby","camp_id":null,"progress":0},
+    {"id":"V-08","name":"Van 08","type":"Van","driver":"T. Singh","capacity":780,"fuel":47,"lat":16.548,"lng":80.682,"status":"En route","camp_id":"CAMP-07","progress":52},
+    {"id":"V-09","name":"Truck 09","type":"Truck","driver":"D. Rao","capacity":1900,"fuel":63,"lat":16.541,"lng":80.714,"status":"Available","camp_id":null,"progress":0},
+    {"id":"V-10","name":"4×4 10","type":"4×4","driver":"N. Lakshmi","capacity":650,"fuel":79,"lat":16.476,"lng":80.612,"status":"Standby","camp_id":null,"progress":0}
+  ],
+  "scenarios": [
+    {"id":"river-overflow","name":"River overflow","description":"Rising river overtops the east bank; low roads flood.","zone":[[16.568,80.625],[16.582,80.655],[16.556,80.681],[16.535,80.66]],"blocked_roads":["Canal Bridge","Riverside Road"]},
+    {"id":"bridge-closure","name":"Bridge closure","description":"Structural damage closes the main river crossing.","zone":[[16.502,80.642],[16.511,80.662],[16.492,80.671],[16.483,80.649]],"blocked_roads":["Canal Bridge","South Crossing"]},
+    {"id":"heavy-rainfall","name":"Heavy rainfall","description":"Intense rainfall creates three flash-flood pockets.","zone":[[16.55,80.69],[16.566,80.712],[16.543,80.726],[16.534,80.705]],"blocked_roads":["East Canal Road","Market Link"]}
+  ],
+  "road_nodes": [
+    {"id":"west","name":"West Bund","lat":16.49,"lng":80.59},
+    {"id":"market","name":"Market Junction","lat":16.52,"lng":80.62},
+    {"id":"central","name":"Central Junction","lat":16.535,"lng":80.65},
+    {"id":"canal_west","name":"Canal West","lat":16.51,"lng":80.65},
+    {"id":"canal_east","name":"Canal East","lat":16.54,"lng":80.68},
+    {"id":"north","name":"Northbank","lat":16.57,"lng":80.65},
+    {"id":"east","name":"East Field","lat":16.55,"lng":80.71},
+    {"id":"south","name":"South Crossing","lat":16.47,"lng":80.65}
+  ],
+  "roads": [
+    {"name":"West Bund Road","from":"west","to":"market","risk":"safe"},
+    {"name":"River Main Road","from":"market","to":"central","risk":"safe"},
+    {"name":"Canal Bridge","from":"central","to":"canal_west","risk":"risky"},
+    {"name":"Market Link","from":"market","to":"canal_west","risk":"safe"},
+    {"name":"East Bank Road","from":"canal_west","to":"canal_east","risk":"safe"},
+    {"name":"Riverside Road","from":"central","to":"north","risk":"risky"},
+    {"name":"Northbank Road","from":"north","to":"canal_east","risk":"safe"},
+    {"name":"East Canal Road","from":"canal_east","to":"east","risk":"risky"},
+    {"name":"South Crossing","from":"canal_west","to":"south","risk":"risky"},
+    {"name":"Harbour Road","from":"west","to":"south","risk":"safe"},
+    {"name":"South Market Road","from":"south","to":"market","risk":"safe"},
+    {"name":"East Connector","from":"canal_east","to":"central","risk":"safe"}
+  ]
+}
