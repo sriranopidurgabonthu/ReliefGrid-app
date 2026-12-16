@@ -422,7 +422,8 @@ def get_state() -> dict[str, Any]:
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]: return {"status": "ok", "region": REGION["name"]}
+def health() -> dict[str, Any]:
+    return {"status": "ok", "region": REGION["name"], "providers": {"supabase": SUPABASE_ENABLED, "otp": otp.ENABLED}}
 
 
 @app.get("/api/state")
