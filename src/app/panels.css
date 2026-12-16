@@ -1,0 +1,47 @@
+/* Live data source panel on the command center. */
+
+.source-list { display: grid; gap: 8px; margin-top: 14px; padding: 0 20px; }
+
+.source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid #EBE4D8;
+  background: #FBF8F2;
+  border-radius: 10px;
+  padding: 10px 13px;
+  font-size: 12px;
+  color: #3A362E;
+}
+
+.source-row b {
+  font: 9px var(--mono);
+  letter-spacing: 0.9px;
+  border-radius: 999px;
+  padding: 4px 10px;
+  border: 1px solid #E4DDCF;
+  color: #7B7466;
+  background: #FFFFFF;
+}
+
+.source-row b.source-live { color: #3A563E; border-color: #D3DECB; background: #EEF2EA; }
+.source-row b.source-demo { color: #7A591F; border-color: #E8D8B8; background: #F9F1E1; }
+.source-row b.source-error { color: #8A3D2B; border-color: #EBCFC4; background: #FBEDE8; }
+
+.source-hint { margin: 12px 20px 16px; color: #8C8577; font-size: 11px; line-height: 1.6; }
+.source-hint code { font-family: var(--mono); color: #1C1A16; }
+
+/* Admin team access and supplier stock editor. */
+.modal.team-modal { width: min(740px, 100%); max-height: 86vh; overflow: auto; }
+.team-list { display: grid; gap: 10px; }
+.team-row { display: grid; grid-template-columns: 1.25fr 0.9fr 1.2fr auto; gap: 8px; align-items: center; border-top: 1px solid #F0EAE0; padding-top: 10px; }
+.team-who { display: grid; gap: 2px; min-width: 0; }
+.team-who b { font-size: 12px; color: #1C1A16; overflow-wrap: anywhere; }
+.team-who small { font-size: 10px; color: #8C8577; overflow-wrap: anywhere; }
+.team-scope { font-size: 11px; color: #8C8577; }
+.stock-edit { display: grid; gap: 10px; margin-top: 12px; border-top: 1px solid #EBE4D8; padding-top: 12px; }
+.stock-edit label { display: grid; gap: 5px; font: 10px var(--mono); letter-spacing: 0.9px; text-transform: uppercase; color: #6B6457; }
+.stock-edit select, .stock-edit input { height: 36px; padding: 0 10px; border: 1px solid #E4DDCF; border-radius: 8px; background: #FBF8F2; color: #1C1A16; font-size: 12px; }
+@media (max-width: 640px) { .team-row { grid-template-columns: 1fr; } }
+

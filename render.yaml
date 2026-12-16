@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: reliefgrid-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: COOKIE_SECURE
+        value: "1"
+      # Set the rest in the Render dashboard: SUPABASE_URL, SUPABASE_ANON_KEY,
+      # SUPABASE_SERVICE_ROLE_KEY, SENT_DM_API_KEY, OPENWEATHER_API_KEY,
+      # MAPBOX_ACCESS_TOKEN, and RELIEFGRID_DB when a disk is mounted.

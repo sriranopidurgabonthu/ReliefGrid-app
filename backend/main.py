@@ -5,7 +5,6 @@ import asyncio
 import heapq
 import json
 import math
-import sqlite3
 import urllib.parse
 import urllib.request
 from copy import deepcopy
@@ -14,27 +13,25 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .config import OPEN_METEO_URL, REGION
+from . import otp, supabase_auth
+from .auth import (COOKIE_SECURE, DEMO_PASSWORD, DEMO_USERS, ROLES, SESSION_COOKIE, SESSION_HOURS, LoginIn, RegisterIn,
+                   SignupIn, create_session, current_user, delete_session, hash_password, login_user, public_user,
+                   require_roles, seed_users, signup_user, user_by_id)
+from .config import CORS_ORIGINS, OPEN_METEO_URL, REGION, SUPABASE_ENABLED
+from .db import db
+from .live import geocode_place, route_live, status as live_status, weather_at, weather_live
 
 ROOT = Path(__file__).parent
 SEED = json.loads((ROOT / "data" / "seed.json").read_text(encoding="utf-8"))
-DB_PATH = ROOT / "reliefgrid.db"
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def db() -> sqlite3.Connection:
-    connection = sqlite3.connect(DB_PATH)
-    connection.execute("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT, actor TEXT, action TEXT, details TEXT)")
-    connection.execute("CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, at TEXT, camp_id TEXT, item TEXT, quantity INTEGER)")
-    return connection
 
 
 class Message(BaseModel):
@@ -180,8 +177,165 @@ def reset_state() -> dict[str, Any]:
 
 
 reset_state()
+seed_users()
+if SUPABASE_ENABLED:
+    supabase_auth.sync_demo_users(DEMO_USERS, DEMO_PASSWORD)
 app = FastAPI(title="ReliefGrid API", version="1.0.0", description="Simulated emergency supply coordination demo")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+
+class VerifyOtpIn(BaseModel):
+    identifier: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=1, max_length=10)
+
+
+def sign_in(user: dict[str, Any], response: Response, action: str) -> dict[str, Any]:
+    token = create_session(user["id"])
+    response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_HOURS * 3600, httponly=True,
+                        samesite="lax", secure=COOKIE_SECURE, path="/")
+    actor = user["email"] or user.get("phone") or user["id"]
+    coordinator_agent.audit(action, {"email": actor, "provider": "supabase" if SUPABASE_ENABLED else "local"})
+    return user
+
+
+def otp_challenge_or_sign_in(user: dict[str, Any], response: Response, action: str) -> dict[str, Any]:
+    """Return a fresh OTP challenge for an unverified account, else sign in."""
+    if otp.ENABLED:
+        try:
+            open_otp = otp.pending_by_user(user["id"])
+            if open_otp:
+                if otp.cooldown_remaining(open_otp["identifier"]) == 0:
+                    otp.issue(open_otp["identifier"], user["id"], open_otp["phone"])
+                return {"otp_required": True, "phone": open_otp["phone"], "identifier": open_otp["identifier"]}
+        except otp.OtpError as exc:
+            raise HTTPException(exc.status, exc.detail)
+    return sign_in(user, response, action)
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginIn, response: Response) -> dict[str, Any]:
+    identifier = payload.login_id()
+    if not identifier:
+        raise HTTPException(422, "Enter your email address or phone number")
+    user = login_user(identifier, payload.password)
+    return otp_challenge_or_sign_in(user, response, "user_login")
+
+
+@app.post("/api/auth/signup")
+def signup(payload: SignupIn, response: Response) -> dict[str, Any]:
+    try:
+        user, otp_phone = signup_user(payload.name, payload.email, payload.phone, payload.password)
+    except (supabase_auth.AuthError, otp.OtpError) as exc:
+        raise HTTPException(exc.status, exc.detail)
+    if not otp_phone:
+        return sign_in(user, response, "user_signup")
+    key = supabase_auth.split_identifier(payload.email)[1]
+    try:
+        otp.issue(key, user["id"], otp_phone)
+    except otp.OtpError as exc:
+        if exc.status == 503:
+            raise HTTPException(503, "Your account is created, but the code could not be sent. Sign in and try again.")
+        raise HTTPException(exc.status, exc.detail)
+    return {"otp_required": True, "phone": otp_phone, "identifier": key}
+
+
+@app.post("/api/auth/verify-otp")
+def verify_otp(payload: VerifyOtpIn, response: Response) -> dict[str, Any]:
+    if not otp.ENABLED:
+        raise HTTPException(503, "Phone verification is not set up")
+    try:
+        key = supabase_auth.split_identifier(payload.identifier)[1]
+        user_id = otp.verify(key, payload.code)
+    except supabase_auth.AuthError as exc:
+        raise HTTPException(exc.status, exc.detail)
+    except otp.OtpError as exc:
+        raise HTTPException(exc.status, exc.detail)
+    user = user_by_id(user_id)
+    if user is None:
+        raise HTTPException(401, "Sign in again to get a new verification code.")
+    return sign_in(user, response, "user_signup")
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response) -> dict[str, str]:
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        delete_session(token)
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"status": "signed out"}
+
+
+@app.get("/api/auth/me")
+def me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return user
+
+
+@app.get("/api/auth/demo-accounts")
+def demo_accounts() -> list[dict[str, str]]:
+    return [{"email": user["email"], "name": user["name"], "role": user["role"]} for user in DEMO_USERS]
+
+
+class UserUpdateIn(BaseModel):
+    role: str = Field(min_length=2, max_length=30)
+    org_id: str | None = Field(default=None, max_length=40)
+
+
+@app.get("/api/auth/users")
+def list_users(admin: dict[str, Any] = Depends(require_roles("admin"))) -> list[dict[str, Any]]:
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY created_at, email").fetchall()
+    return [public_user(row) for row in rows]
+
+
+@app.patch("/api/auth/users/{user_id}")
+def update_user(user_id: str, payload: UserUpdateIn, admin: dict[str, Any] = Depends(require_roles("admin"))) -> dict[str, Any]:
+    if payload.role not in ROLES:
+        raise HTTPException(422, f"Role must be one of: {', '.join(ROLES)}")
+    org_id = (payload.org_id or "").strip() or None
+    postings = {"camp_operator": state["camps"], "supplier": state["suppliers"], "driver": state["vehicles"]}
+    if payload.role in postings:
+        ids = {item["id"] for item in postings[payload.role]}
+        if org_id not in ids:
+            raise HTTPException(422, f"Choose a valid {payload.role.replace('_', ' ')} posting")
+    else:
+        org_id = None
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+            raise HTTPException(404, "User not found")
+        conn.execute("UPDATE users SET role = ?, org_id = ? WHERE id = ?", (payload.role, org_id, user_id))
+        updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    actor = updated["email"] or updated["phone"] or user_id
+    coordinator_agent.audit("user_access_updated", {"user_id": user_id, "email": actor, "role": payload.role, "org_id": org_id, "by": admin["email"] or admin.get("phone")})
+    return public_user(updated)
+
+
+@app.post("/api/auth/users", status_code=201)
+def create_user(payload: RegisterIn, admin: dict[str, Any] = Depends(require_roles("admin"))) -> dict[str, Any]:
+    if payload.role not in ROLES:
+        raise HTTPException(422, f"Role must be one of: {', '.join(ROLES)}")
+    email = payload.email.strip().lower()
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE lower(email) = ?", (email,)).fetchone():
+            raise HTTPException(409, "An account with this email already exists")
+    auth_id = None
+    if SUPABASE_ENABLED:
+        try:
+            auth_id = supabase_auth.create_email_user(email, payload.password, payload.name).get("id")
+        except supabase_auth.AuthError as exc:
+            raise HTTPException(exc.status, exc.detail)
+    with db() as conn:
+        user_id = f"USR-{uuid4().hex[:8].upper()}"
+        conn.execute(
+            "INSERT INTO users(id, email, name, role, org_id, password_hash, created_at, auth_id) VALUES(?,?,?,?,?,?,?,?)",
+            (user_id, email, payload.name, payload.role, payload.org_id, hash_password(payload.password), now(), auth_id),
+        )
+    coordinator_agent.audit("user_created", {"email": email, "role": payload.role, "by": admin["email"]})
+    return {"id": user_id, "email": email, "name": payload.name, "role": payload.role, "org_id": payload.org_id}
+
+
+class StockIn(BaseModel):
+    item: str = Field(min_length=2, max_length=30)
+    quantity: int = Field(ge=0, le=100000)
 
 
 class RequestIn(BaseModel):
@@ -199,53 +353,149 @@ class ScenarioIn(BaseModel):
     scenario_id: str
 
 
+COMMAND_ROLES = {"coordinator", "admin"}
+
+
+def scoped_view(user: dict[str, Any]) -> dict[str, Any]:
+    """Return only the rows this account may read.
+
+    Coordinators and admins see the whole network. A camp operator sees its own camp,
+    a supplier sees its own depot, and a driver sees its own vehicle. Hazard data stays
+    visible because every view draws the same map.
+    """
+    role, org = user["role"], user.get("org_id")
+    view = deepcopy(state)
+    if role in COMMAND_ROLES:
+        return view
+    if role == "camp_operator":
+        camps = [c for c in view["camps"] if c["id"] == org]
+        orders = [o for o in view["orders"] if o["camp_id"] == org]
+        vehicles = [v for v in view["vehicles"] if v.get("camp_id") == org]
+        suppliers = view["suppliers"]
+    elif role == "supplier":
+        orders = [o for o in view["orders"] if o["supplier_id"] == org]
+        camps = [c for c in view["camps"] if c["id"] in {o["camp_id"] for o in orders}]
+        vehicles = [v for v in view["vehicles"] if v["id"] in {o["vehicle_id"] for o in orders}]
+        suppliers = [s for s in view["suppliers"] if s["id"] == org]
+    elif role == "driver":
+        orders = [o for o in view["orders"] if o["vehicle_id"] == org]
+        vehicles = [v for v in view["vehicles"] if v["id"] == org]
+        camps = [c for c in view["camps"] if c["id"] in {o["camp_id"] for o in orders} | {v.get("camp_id") for v in vehicles}]
+        suppliers = []
+    else:
+        orders, camps, vehicles, suppliers = [], [], [], []
+    vehicle_ids = {v["id"] for v in vehicles}
+    view.update({
+        "camps": camps, "suppliers": suppliers, "vehicles": vehicles, "orders": orders,
+        "routes": {vid: path for vid, path in view["routes"].items() if vid in vehicle_ids},
+        "route_changes": [change for change in view["route_changes"] if change["vehicle_id"] in vehicle_ids],
+    })
+    return view
+
+
+def scoped_feed(user: dict[str, Any]) -> list[dict[str, Any]]:
+    """Agent messages about the entities this account can see."""
+    if user["role"] in COMMAND_ROLES:
+        return feed[:60]
+    view = scoped_view(user)
+    names = {item.get(key) for group in (view["camps"], view["suppliers"], view["vehicles"], view["orders"]) for item in group for key in ("id", "name")}
+    names = {name for name in names if name}
+    if not names:
+        return []
+    return [message for message in feed[:60] if any(name in f"{message['summary']} {message['why']}" for name in names)]
+
+
+def scoped_audit(user: dict[str, Any]) -> list[dict[str, Any]]:
+    """The full decision log for command roles, the account's own actions for everyone else."""
+    with db() as conn:
+        rows = conn.execute("SELECT at, actor, action, details FROM audit ORDER BY id DESC LIMIT 100").fetchall()
+    entries = [{"at": at, "actor": actor, "action": action, "details": json.loads(details)} for at, actor, action, details in rows]
+    if user["role"] in COMMAND_ROLES:
+        return entries
+    own = {value for value in (user.get("email"), user.get("phone")) if value}
+    return [entry for entry in entries if own & {entry["details"].get("by"), entry["details"].get("email")}]
+
+
+def get_state() -> dict[str, Any]:
+    """Full snapshot for command-only write endpoints and the simulator."""
+    return deepcopy(state)
+
+
 @app.get("/api/health")
 def health() -> dict[str, str]: return {"status": "ok", "region": REGION["name"]}
 
 
 @app.get("/api/state")
-def get_state() -> dict[str, Any]: return deepcopy(state)
+def read_state(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]: return scoped_view(user)
 
 
 @app.get("/api/suppliers")
-def get_suppliers() -> list[dict[str, Any]]: return state["suppliers"]
+def get_suppliers(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]: return scoped_view(user)["suppliers"]
+
+
+@app.post("/api/suppliers/{supplier_id}/stock")
+def update_stock(supplier_id: str, payload: StockIn, user: dict[str, Any] = Depends(require_roles("supplier", "coordinator", "admin"))) -> dict[str, Any]:
+    if user["role"] == "supplier" and user.get("org_id") != supplier_id:
+        raise HTTPException(403, "Suppliers can only update their own depot")
+    supplier = next((item for item in state["suppliers"] if item["id"] == supplier_id), None)
+    if supplier is None:
+        raise HTTPException(404, "Supplier not found")
+    item = next((name for name in supplier["stock"] if name.lower() == payload.item.strip().lower()), None)
+    if item is None:
+        raise HTTPException(422, "Choose water, food, medicine, blankets, or fuel")
+    previous = supplier["stock"][item]
+    supplier["stock"][item] = payload.quantity
+    supplier_agent.say("Coordinator Agent", f"{supplier['name']} stock updated · {item} {payload.quantity} units",
+                       f"{user['name']} set {item} stock from {previous} to {payload.quantity} units.", "success")
+    coordinator_agent.audit("stock_updated", {"supplier_id": supplier_id, "item": item, "from": previous, "to": payload.quantity,
+                                               "by": user["email"] or user.get("phone")})
+    return {"supplier_id": supplier_id, "item": item, "quantity": payload.quantity}
 
 
 @app.get("/api/camps")
-def get_camps() -> list[dict[str, Any]]: return state["camps"]
+def get_camps(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]: return scoped_view(user)["camps"]
 
 
 @app.get("/api/vehicles")
-def get_vehicles() -> list[dict[str, Any]]: return state["vehicles"]
+def get_vehicles(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]: return scoped_view(user)["vehicles"]
 
 
 @app.get("/api/orders")
-def get_orders() -> list[dict[str, Any]]: return state["orders"]
+def get_orders(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]: return scoped_view(user)["orders"]
 
 
 @app.get("/api/agents/feed")
-def get_feed() -> list[dict[str, Any]]: return feed[:60]
+def get_feed(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]: return scoped_feed(user)
 
 
 @app.get("/api/agents/stream")
-async def stream_updates() -> StreamingResponse:
+async def stream_updates(user: dict[str, Any] = Depends(current_user)) -> StreamingResponse:
     async def events():
         while True:
             # Push the complete demo snapshot so feed, GPS markers and hazards stay in sync.
-            yield f"data: {json.dumps({'state': get_state(), 'feed': feed[:40]})}\n\n"
+            snapshot = scoped_view(user)
+            yield f"data: {json.dumps({'state': snapshot, 'feed': scoped_feed(user)[:40]})}\n\n"
             await asyncio.sleep(1)
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.get("/api/audit")
-def get_audit() -> list[dict[str, Any]]:
-    with db() as conn:
-        rows = conn.execute("SELECT at, actor, action, details FROM audit ORDER BY id DESC LIMIT 100").fetchall()
-    return [{"at": at, "actor": actor, "action": action, "details": json.loads(details)} for at, actor, action, details in rows]
+def get_audit(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    return scoped_audit(user)
+
+
+@app.get("/api/integrations")
+def get_integrations(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    """Key presence and last call result per provider. Never returns a key."""
+    return live_status()
 
 
 @app.get("/api/weather")
-async def get_weather() -> dict[str, Any]:
+async def get_weather(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    live = await asyncio.to_thread(weather_live)
+    if live:
+        state["weather"] = {**live, "updated_at": now()}
+        return state["weather"]
     params = urllib.parse.urlencode({"latitude": REGION["weather_latitude"], "longitude": REGION["weather_longitude"], "current": "precipitation,wind_speed_10m", "timezone": REGION["timezone"]})
     try:
         def fetch() -> dict[str, Any]:
@@ -258,8 +508,52 @@ async def get_weather() -> dict[str, Any]:
     return state["weather"]
 
 
+@app.get("/api/location-check")
+async def location_check(q: str = "", user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    """Check any city, state or address for live weather hazards and nearby demo incidents."""
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(400, "Type a city, state or address to check.")
+    place = await asyncio.to_thread(geocode_place, query)
+    if not place:
+        raise HTTPException(404, f"No place found for \u201c{query}\u201d. Try a city, state or full address.")
+    live = await asyncio.to_thread(weather_at, place["lat"], place["lng"])
+    incidents: list[dict[str, str]] = []
+    center = REGION["center"]
+    near_region = distance(place["lat"], place["lng"], center[0], center[1]) <= 60
+    if near_region:
+        if state.get("flood_zones"):
+            incidents.append({"label": "Active flood zone (demo scenario)", "level": "bad", "detail": "This place is inside the current demo flood corridor."})
+        for road_name in state.get("blocked_roads") or []:
+            incidents.append({"label": f"{road_name} closed (demo scenario)", "level": "bad", "detail": "Blocked road in the demo region."})
+        risky = [road["name"] for road in state.get("roads") or [] if road.get("risk") == "risky"]
+        if risky:
+            incidents.append({"label": f"{len(risky)} risky roads (demo scenario)", "level": "warn", "detail": ", ".join(risky[:3]) + ("\u2026" if len(risky) > 3 else "")})
+    if live:
+        rain, wind, temp = live["rain"], live["wind"], live["temp"]
+        condition = (live.get("condition") or "").lower()
+        if rain > 12:
+            incidents.append({"label": f"Heavy rainfall \u00b7 {rain} mm/h", "level": "bad", "detail": "High flood risk. Avoid low-lying roads."})
+        elif rain > 4:
+            incidents.append({"label": f"Moderate rainfall \u00b7 {rain} mm/h", "level": "warn", "detail": "Waterlogging is possible on low roads."})
+        if wind > 40:
+            incidents.append({"label": f"High wind \u00b7 {wind} km/h", "level": "bad", "detail": "Secure shelters and avoid exposed routes."})
+        elif wind > 25:
+            incidents.append({"label": f"Strong wind \u00b7 {wind} km/h", "level": "warn", "detail": "Take care on bridges and open roads."})
+        for word, label, level in (("thunder", "Thunderstorm", "bad"), ("storm", "Storm", "warn"), ("fog", "Low visibility \u00b7 fog", "warn"), ("mist", "Low visibility \u00b7 mist", "warn"), ("smoke", "Smoke in the air", "warn"), ("haze", "Haze", "warn"), ("dust", "Dust in the air", "warn"), ("sand", "Sand in the air", "warn")):
+            if word in condition:
+                incidents.append({"label": label, "level": level, "detail": f"Reported condition: {live['condition']}."})
+                break
+        if temp >= 40:
+            incidents.append({"label": f"High heat \u00b7 {temp}\u00b0C", "level": "warn", "detail": "High heat risk for field teams."})
+    level = "bad" if any(item["level"] == "bad" for item in incidents) else "warn" if incidents else "ok"
+    providers = [place["provider"]] + (["OpenWeather live"] if live else [])
+    return {"query": query, "place": place, "weather": live, "incidents": incidents, "level": level,
+            "demo_region": near_region, "source": " \u00b7 ".join(providers), "checked_at": now()}
+
+
 @app.post("/api/simulate/disaster")
-def simulate_disaster(payload: ScenarioIn) -> dict[str, Any]:
+def simulate_disaster(payload: ScenarioIn, user: dict[str, Any] = Depends(require_roles("coordinator", "admin"))) -> dict[str, Any]:
     scenario = next((item for item in state["scenarios"] if item["id"] == payload.scenario_id), None)
     if scenario is None: raise HTTPException(404, "Unknown scenario")
     state["active_scenario"] = scenario["id"]
@@ -288,7 +582,7 @@ def simulate_disaster(payload: ScenarioIn) -> dict[str, Any]:
 
 
 @app.post("/api/simulate/reset")
-def reset_simulation() -> dict[str, Any]:
+def reset_simulation(user: dict[str, Any] = Depends(require_roles("coordinator", "admin"))) -> dict[str, Any]:
     snapshot = reset_state()
     coordinator_agent.audit("simulation_reset", {"scenario": "baseline"})
     coordinator_agent.say("Coordinator Agent", "Baseline scenario restored", "The coordinator reset simulated roads, orders, inventory and vehicle state.", "success")
@@ -296,7 +590,7 @@ def reset_simulation() -> dict[str, Any]:
 
 
 @app.post("/api/simulate/tick")
-def tick() -> dict[str, Any]:
+def tick(user: dict[str, Any] = Depends(require_roles("coordinator", "admin"))) -> dict[str, Any]:
     for vehicle in state["vehicles"]:
         if vehicle["status"] != "En route": continue
         vehicle["progress"] = min(100, vehicle["progress"] + state["speed"] * 0.65)
@@ -317,14 +611,16 @@ def tick() -> dict[str, Any]:
 
 
 @app.post("/api/simulate/speed/{speed}")
-def set_speed(speed: int) -> dict[str, int]:
+def set_speed(speed: int, user: dict[str, Any] = Depends(require_roles("coordinator", "admin"))) -> dict[str, int]:
     if speed not in {1, 5, 20}: raise HTTPException(400, "Speed must be 1x, 5x, or 20x")
     state["speed"] = speed
     return {"speed": speed}
 
 
 @app.post("/api/requests")
-def create_request(payload: RequestIn) -> dict[str, Any]:
+def create_request(payload: RequestIn, user: dict[str, Any] = Depends(require_roles("camp_operator", "coordinator", "admin"))) -> dict[str, Any]:
+    if user["role"] == "camp_operator" and user.get("org_id") and user["org_id"] != payload.camp_id:
+        raise HTTPException(403, "Camp operators can only request supplies for their own camp")
     camp = next((c for c in state["camps"] if c["id"] == payload.camp_id), None)
     if not camp: raise HTTPException(404, "Camp not found")
     if payload.item.title() not in {"Water", "Food", "Medicine", "Blankets", "Fuel"}: raise HTTPException(422, "Choose water, food, medicine, blankets, or fuel")
@@ -344,21 +640,22 @@ def create_request(payload: RequestIn) -> dict[str, Any]:
         raise HTTPException(409, "No available vehicle has enough capacity and fuel")
     needs_approval = score >= 70 or payload.item.title() == "Medicine" or bool(state["blocked_roads"])
     route = routing_agent.route(vehicle, camp)
+    live_route = route_live((supplier["lat"], supplier["lng"]), (camp["lat"], camp["lng"]))
     vehicle.update({"status": "Awaiting approval" if needs_approval else "En route", "camp_id": camp["id"], "progress": 0})
     state["routes"][vehicle["id"]] = route
     order = {"id": f"RG-{uuid4().hex[:6].upper()}", "camp_id": camp["id"], "camp_name": camp["name"], "item": payload.item.title(), "quantity": quantity,
              "supplier_id": supplier["id"], "supplier_name": supplier["name"], "vehicle_id": vehicle["id"], "vehicle_name": vehicle["name"],
              "status": "Reserved" if needs_approval else "In transit", "score": score, "score_breakdown": breakdown, "requires_approval": needs_approval,
-             "route": route, "created_at": now(), "note": payload.note}
+             "route": route, "live_route": live_route, "created_at": now(), "note": payload.note}
     state["orders"].insert(0, order)
     coordinator_agent.say("Coordinator Agent", f"{order['id']} {('awaiting approval' if needs_approval else 'dispatched')} · {vehicle['name']} → {camp['name']}", "Medical priority or elevated risk requires coordinator approval before dispatch." if needs_approval else "Supplier stock reserved, suitable vehicle assigned, and safe route calculated.", "approval" if needs_approval else "success")
     with db() as conn:
         conn.execute("INSERT INTO requests(id, at, camp_id, item, quantity) VALUES(?,?,?,?,?)", (order["id"], order["created_at"], camp["id"], order["item"], quantity))
-    coordinator_agent.audit("request_created", {"order_id": order["id"], "camp_id": camp["id"], "item": order["item"], "quantity": quantity, "score": score})
+    coordinator_agent.audit("request_created", {"order_id": order["id"], "camp_id": camp["id"], "item": order["item"], "quantity": quantity, "score": score, "by": user["email"]})
     return order
 
 
-def decision(order_id: str, approved: bool, note: str) -> dict[str, Any]:
+def decision(order_id: str, approved: bool, note: str, actor: str = "Coordinator Agent") -> dict[str, Any]:
     order = next((o for o in state["orders"] if o["id"] == order_id), None)
     if not order: raise HTTPException(404, "Order not found")
     if order["status"] not in {"Reserved", "Awaiting approval"}: raise HTTPException(409, "This order is no longer awaiting review")
@@ -373,20 +670,22 @@ def decision(order_id: str, approved: bool, note: str) -> dict[str, Any]:
         supplier = next(s for s in state["suppliers"] if s["id"] == order["supplier_id"])
         supplier["stock"][order["item"]] += order["quantity"]
         coordinator_agent.say("Coordinator Agent", f"{order_id} held · stock reservation released", note, "warning")
-    coordinator_agent.audit("order_approved" if approved else "order_overridden", {"order_id": order_id, "note": note})
+    coordinator_agent.audit("order_approved" if approved else "order_overridden", {"order_id": order_id, "note": note, "by": actor})
     return order
 
 
 @app.post("/api/orders/{order_id}/approve")
-def approve(order_id: str, payload: DecisionIn) -> dict[str, Any]: return decision(order_id, True, payload.note)
+def approve(order_id: str, payload: DecisionIn, user: dict[str, Any] = Depends(require_roles("coordinator", "admin"))) -> dict[str, Any]:
+    return decision(order_id, True, payload.note, user["email"])
 
 
 @app.post("/api/orders/{order_id}/override")
-def override(order_id: str, payload: DecisionIn) -> dict[str, Any]: return decision(order_id, False, payload.note)
+def override(order_id: str, payload: DecisionIn, user: dict[str, Any] = Depends(require_roles("coordinator", "admin"))) -> dict[str, Any]:
+    return decision(order_id, False, payload.note, user["email"])
 
 
 @app.get("/api/metrics")
-def metrics() -> dict[str, Any]:
+def metrics(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     delivered = len([o for o in state["orders"] if o["status"] == "Delivered"])
     total = len(state["orders"])
     in_use = len([v for v in state["vehicles"] if v["status"] == "En route"])

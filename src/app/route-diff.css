@@ -1,10 +1,10 @@
-.route-diff{position:absolute;z-index:500;right:14px;bottom:20px;width:220px;padding:10px 11px;background:#0d171be8;border:1px solid #5d536d;border-radius:5px;box-shadow:0 5px 18px #0007}
-.route-diff-title{font:8px var(--mono);letter-spacing:.45px;color:#c8b7ee;display:flex;align-items:center;gap:6px;margin-bottom:5px}
-.route-diff-title i{width:6px;height:6px;border-radius:50%;background:#b49bf3}
-.route-diff-title b{margin-left:auto;font-size:7px;font-weight:400;color:#a995de}
-.route-diff-row{display:flex;align-items:center;justify-content:space-between;padding:4px 0;border-top:1px solid #ffffff12;font-size:8px;color:#d0d8d5}
+.route-diff{position:absolute;z-index:500;right:14px;bottom:20px;width:230px;padding:12px;background:rgba(255,255,255,.92);border:1px solid #E4DDCF;border-radius:10px;box-shadow:0 6px 18px rgba(60,45,20,.10);backdrop-filter:blur(6px)}
+.route-diff-title{font:8px var(--mono);letter-spacing:.5px;color:#69577F;display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.route-diff-title i{width:6px;height:6px;border-radius:50%;background:#69577F}
+.route-diff-title b{margin-left:auto;font-size:7px;font-weight:400;color:#69577F}
+.route-diff-row{display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-top:1px solid #F0EAE0;font-size:9px;color:#3A362E}
 .route-diff-row b{font-weight:500}
-.route-diff-row span{font:8px var(--mono);color:#93c8b9}
-.route-diff-row span i{color:#6f807e;font-style:normal}
-.route-diff small{display:block;border-top:1px solid #ffffff12;padding-top:5px;margin-top:2px;color:#8b9998;font-size:7px}
-@media(max-width:580px){.route-diff{right:8px;bottom:18px;width:187px;padding:8px}.route-diff-title{font-size:7px}.route-diff-row{font-size:7px}.route-diff-row span{font-size:7px}.route-diff small{font-size:6px}}
+.route-diff-row span{font:9px var(--mono);color:#4C6E50}
+.route-diff-row span i{color:#A79F90;font-style:normal}
+.route-diff small{display:block;border-top:1px solid #F0EAE0;padding-top:6px;margin-top:3px;color:#8C8577;font-size:8px;line-height:1.45}
+@media(max-width:580px){.route-diff{right:8px;bottom:18px;width:190px;padding:9px}.route-diff-title{font-size:7px}.route-diff-row{font-size:7px}.route-diff-row span{font-size:7px}.route-diff small{font-size:6px}}

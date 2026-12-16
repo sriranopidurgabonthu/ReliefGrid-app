@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "concurrently -k \"npm:dev:web\" \"npm:dev:api\"",
-    "dev:web": "next dev",
+    "dev:web": "next dev -p 3000",
     "dev:api": "node scripts/start-api.mjs",
     "build": "next build",
     "start": "next start",
